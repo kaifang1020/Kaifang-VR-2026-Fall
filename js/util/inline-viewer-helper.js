@@ -304,6 +304,12 @@ export class InlineViewerHelper {
   }
 
   onKeyUp(e) {
+    // A released modifier is always recorded first, whatever the mode. (It used to happen after
+    // the keyboard-mode return below, so Space stayed "down" forever and a plain k left the mode.)
+    if (e.keyCode == 32) this._isSpaceKeyDown = false;
+    if (e.key == 'Shift') this._isShiftKeyDown = false;
+    if (e.key == 'Meta') this._isMetaKeyDown = false;
+
     if (this._isControlKeyDown) {
        if (clay.model._controlActions[e.key]) {
           clay.model._controlActions[e.key].func();
@@ -330,15 +336,13 @@ export class InlineViewerHelper {
        return;
     }
     if (window.interactMode == 4) {
+       if (e.key == 'Control') this._isControlKeyDown = false;
        if (window.keyup)
           window.keyup(e);
        return;
     }
 
-    if (e.keyCode == 32) this._isSpaceKeyDown = false;
     if (e.key == '~') { window.isWhitescreen = ! window.isWhitescreen; return; }
-    if (e.key == 'Shift') this._isShiftKeyDown = false;
-    if (e.key == 'Meta') this._isMetaKeyDown = false;
     if (e.key == 'Control') this._isControlKeyDown = false;
 
     if (window.interactMode == 3)

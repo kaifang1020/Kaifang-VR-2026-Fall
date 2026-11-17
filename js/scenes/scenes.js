@@ -16,6 +16,7 @@ export default () => {
             { name: "miniature", path: "./hw6/miniature.js", public: true },
             // HW8: two players, one is the giant at the table and one is the 1/12 mini on it
             { name: "giantmini", path: "./hw8/giantMini.js", public: true },
+            { name: "desktyping", path: "./hw9/deskTyping.js", public: true },
             // HW3: a shared instrument built from message-passing operations
             { name: "echoGarden", path: "./hw3/echoGarden.js", public: true },
             // HW1

@@ -38,7 +38,7 @@ import { askAIJson } from '../../util/aiquery.js';
 import { thingPrompt, validateThing, thingBounds, clampToTable, giantSlot, miniSlot, fitThing, placeInRoom, roomFit,
          splitPrompt, sectionCount, sectionBounds, restSection } from './things.js';
 import { createThingViews } from './thingView.js';
-import { makeDesk, deskRoomAt, lampGround } from './desk.js';
+import { makeDesk, deskRoomAt, lampGround, LAMP, PROPS, propBounds } from './desk.js';
 import { createPromptKeyboard, toWorld } from './promptKeyboard.js';
 
 const SHIRTS = [[.35,.55,1], [.95,.35,.55], [.55,.85,.35], [.75,.5,.95]];
@@ -46,11 +46,19 @@ const SHIRTS = [[.35,.55,1], [.95,.35,.55], [.55,.85,.35], [.75,.5,.95]];
 let cleanup = () => {};
 export const deinit = () => cleanup();
 
-export const init = async model => {
+export const init = model => start(model);
+
+// A later scene can build on this one (hw9/deskTyping.js): `extend` is called once with this scene's
+// nodes and a way to read its state, and may return {frame(dt), typing(), cleanup()}.
+export const start = async (model, extend) => {
+   // The engine reloads a scene when its file changes, and calls init again WITHOUT deinit. The
+   // scene that ran before must stop first, or its timers go on sending their own, old state.
+   // (It is kept on window: a reload loads this file as a new module, with a new `cleanup`.)
+   window.giantMiniStop?.();
    // ---- The world: small in mode 1, twelve times bigger in mode 2 ----
    const world = model.add();
    const T = TABLE;
-   makeDesk(world);                                   // the room, the desk and what lies on it (desk.js)
+   const {room, table, place: placeProps, nodes: propNodes} = makeDesk(world);                                 // the room, the desk and what lies on it (desk.js)
    const house = makeHouse(world);
    const thingViews = createThingViews(world);        // what the AI built (things.js), drawn on the table
 
@@ -131,7 +139,7 @@ export const init = async model => {
    const gripDown = () => holdOn || (robot && mode === 'inside' && robotMiniHolds((Date.now() - robot.since) / 1000)) || ['left', 'right'].some(h => buttonState[h]?.[1]?.pressed);
    let giantAt = [0, 0, 0];
    const GIANT_SPEED = 1, GIANT_RANGE = 2.5;
-   const moveGiant = d => { giantAt = [Math.max(-GIANT_RANGE, Math.min(GIANT_RANGE, giantAt[0] + d[0])), 0,
+   const moveGiant = d => { giantAt = [Math.max(-GIANT_RANGE, Math.min(GIANT_RANGE, giantAt[0] + d[0])), giantAt[1],
                                        Math.max(-GIANT_RANGE, Math.min(GIANT_RANGE, giantAt[2] + d[2]))]; };
    const shifted = (m, g) => { if (!m) return m; const c = Array.from(m); c[12] += g[0]; c[13] += g[1]; c[14] += g[2]; return c; };
 
@@ -180,6 +188,12 @@ export const init = async model => {
    let houseTarget = [...houseAt];                       // where the house is; houseAt glides toward it
    const setHouse = at => { houseTarget = [...at]; shareGlobal('giantMiniHouse', {at: at.map(v => Math.round(v * 1e4) / 1e4)}); };
    const setLamp = on => { lampOn = on; shareGlobal('giantMiniLamp', {on}); };
+   // The lamp and the cup move like the house: propTarget is where they are, propAt glides toward it.
+   let propTarget = {lamp: [...PROPS.lamp], cup: [...PROPS.cup]}, propAt = {lamp: [...PROPS.lamp], cup: [...PROPS.cup]};
+   const setProp = (name, at) => {
+      propTarget = {...propTarget, [name]: [...at]};
+      shareGlobal('giantMiniDesk', Object.fromEntries(Object.entries(propTarget).map(([k, v]) => [k, v.map(x => Math.round(x * 1e4) / 1e4)])));
+   };
 
    // ---- Things: everything the AI built, shared as one object {id: {spec, at, made}} ----
    // One thing changes → only that element is sent (broadcastGlobalElement), so two players
@@ -194,7 +208,7 @@ export const init = async model => {
    const roomAround = point => {
       if (insideHouse(point, houseAt))                       // the house is turned: 8 ft along x, 10 ft along z, 8 ft walls
          return {centre: [houseAt[0], houseAt[2]], size: [HOUSE.depth / INCH, HOUSE.wall / INCH, HOUSE.width / INCH]};
-      if (deskRoomAt(point)) return deskRoomAt(point);       // inside the lamp or the cup
+      if (deskRoomAt(point, propAt.cup)) return deskRoomAt(point, propAt.cup);       // inside the cup
       for (const entry of Object.values(things())) {
          if (entry?.role !== 'table' || !entry.spec) continue;
          const b = thingBounds(entry.spec, entry.at);
@@ -207,7 +221,7 @@ export const init = async model => {
    // Without controllers: Tab picks what the arrow keys move, the house (null) or one of the things.
    let selected = null;
    const thingIds = () => Object.keys(things()).filter(id => things()[id]?.spec);
-   const selectNext = () => { const ids = [null, ...thingIds()]; selected = ids[(ids.indexOf(selected) + 1) % ids.length]; };
+   const selectNext = () => { const ids = [null, 'lamp', 'cup', ...thingIds()]; selected = ids[(ids.indexOf(selected) + 1) % ids.length]; };
    const say = text => { buildStatus = text; keyboard.setStatus(text); if (panelStatus) panelStatus.textContent = text; };
    // Ask the AI for a thing and put it on the table. role is my mode: the giant builds
    // buildings, the mini builds furniture in front of themselves.
@@ -337,6 +351,7 @@ export const init = async model => {
       if (seq % 16 === 0 && online() && window.isMasterClient?.()) {
          if (window.giantMiniHouse) server.broadcastGlobal('giantMiniHouse');
          if (window.giantMiniLamp) server.broadcastGlobal('giantMiniLamp');
+         if (window.giantMiniDesk && !grab?.prop) server.broadcastGlobal('giantMiniDesk');
          // ...and all the things, but only when none changed since last time (a move in progress must win).
          const now = JSON.stringify(things());
          if (now === thingsSeen && now !== '{}') server.broadcastGlobal('giantMiniThings');
@@ -348,6 +363,7 @@ export const init = async model => {
       if (!grab) return;
       const entry = grab.id && things()[grab.id];
       if (entry) putThing(grab.id, {...entry, at: [entry.at[0], groundUnder(entry.at, houseTarget), entry.at[2]]});   // onto the table, or the floor of the house
+      else if (grab.prop) setProp(grab.prop, [propTarget[grab.prop][0], TABLE.height, propTarget[grab.prop][2]]);
       else if (!grab.id) setHouse([houseTarget[0], TABLE.height, houseTarget[2]]);
       grab = null;
    };
@@ -361,8 +377,8 @@ export const init = async model => {
    const onPress = hand => {
       const r = ray(hand);
       if (!r) return;
-      if (hud && rayBoxDistance(r, modeAt(), HUD_HALF) !== null) { switchMode(); return; }
-      if (hud && rayBoxDistance(r, buildAt(), HUD_HALF) !== null) { toggleKeyboard(); return; }
+      if (trayOn() && hud && rayBoxDistance(r, modeAt(), HUD_HALF) !== null) { switchMode(); return; }
+      if (trayOn() && hud && rayBoxDistance(r, buildAt(), HUD_HALF) !== null) { toggleKeyboard(); return; }
       const typed = keyboard.press({o: r.origin, dir: r.dir});
       if (typed) { if (typed.go) build(typed.text); return; }
       if (mode === 'table') {
@@ -378,7 +394,11 @@ export const init = async model => {
             const tb = thingBounds(entry.spec, entry.at), d = rayBoxDistance(onTable, tb.centre, tb.half);
             if (d !== null && (best.d === null || d < best.d)) best = {d, id, at: entry.at};
          }
-         if (best.d !== null) grab = {hand, id: best.id, offset: cg.subtract(best.at, hand3)};
+         for (const name of Object.keys(PROPS)) {             // ...or the lamp, or the cup
+            const pb = propBounds(name, propAt[name]), d = rayBoxDistance(onTable, pb.centre, pb.half);
+            if (d !== null && (best.d === null || d < best.d)) best = {d, id: null, prop: name, at: propAt[name]};
+         }
+         if (best.d !== null) grab = {hand, id: best.id, prop: best.prop, offset: cg.subtract(best.at, hand3)};
       } else {
          // The mini: my beam and my hand, taken onto the table through my own matrix M.
          const M = miniatureMatrix(origin, {faceMe}), hand3 = lastSelf?.[hand] && cg.mTransform(M, lastSelf[hand].slice(12, 15));
@@ -407,13 +427,15 @@ export const init = async model => {
       const move = cg.add(cg.scale(f, dz), cg.scale(r, dx));
       if (mode === 'table') {
          const entry = selected && things()[selected];
-         if (entry) putThing(selected, {...entry, at: clampToTable(cg.add(entry.at, cg.scale(move, INCH)))});
+         if (PROPS[selected]) setProp(selected, clampToTable(cg.add(propTarget[selected], cg.scale(move, INCH))));
+         else if (entry) putThing(selected, {...entry, at: clampToTable(cg.add(entry.at, cg.scale(move, INCH)))});
          else { selected = null; setHouse(clampHouse(cg.add(houseTarget, cg.scale(move, INCH)))); }
       }
       else if (origin) origin = cg.subtract(origin, cg.scale(move, 12 * INCH));          // moving the origin back walks me forward
    };
    const onKey = event => {
       if (event.target?.tagName === 'INPUT') return;          // typing a prompt, not pressing hotkeys
+      if (extra?.typing?.()) return;                          // the keyboard is typing onto a thing (hw9)
       const key = event.key.toLowerCase();
       if (key === ' ') { if (!event.repeat) holdOn = !holdOn; }
       else if (key === 'v') switchMode();
@@ -444,19 +466,39 @@ export const init = async model => {
       else return;
       event.preventDefault();
    };
+   // For a scene built on this one: go and stand, as a mini, at a point of the table; and come back.
+   const toMini = at => {
+      if (mode !== 'inside') switchMode();
+      if (!lastSelf || !origin) return;
+      const head = cg.mTransform(miniatureMatrix(origin, {faceMe}), lastSelf.head.slice(12, 15));      // where I am on the table now
+      origin = rideOrigin(origin, [at[0] - head[0], 0, at[2] - head[2]], {faceMe});                      // the same trick as being carried
+   };
+   const toGiant = () => { if (mode === 'inside') switchMode(); };
+   const trayOn = () => extra?.tray?.() !== false;       // hw9 has no button tray: its own keyboard and gaze do those jobs
+   // Take the hand-built house, lamp or cup off the desk (hw9 replaces it by a thing the AI can change).
+   // It is not destroyed but sent far away: nothing there can be stood in, held, climbed or aimed at.
+   const FAR = [60, TABLE.height, 60];
+   const banish = name => name === 'house' ? setHouse(FAR) : PROPS[name] && setProp(name, FAR);
+   // Everything hand-built back where it stood at first, and the lamp off.
+   const restore = () => { setHouse(HOUSE.at); for (const name of Object.keys(PROPS)) setProp(name, PROPS[name]); setLamp(false); giantAt = [0, 0, 0]; };
+   const extra = extend?.({toMini, toGiant, banish, restore, model, world, room, table, house, propNodes, othersRoot, say, putThing, placeGiant: at => { giantAt = [...at]; },
+      state: () => ({mode, origin, faceMe, giantAt, houseAt, props: propAt, self: lastSelf, things: things(), others})}) || null;
    addEventListener('keydown', onKey);
    inputEvents.onPress = onPress;
    inputEvents.onRelease = onRelease;
    cleanup = () => {
+      if (window.giantMiniStop === stop) window.giantMiniStop = null;
       removeEventListener('keydown', onKey);
       if (inputEvents.onPress === onPress) inputEvents.onPress = () => {};
       if (inputEvents.onRelease === onRelease) inputEvents.onRelease = () => {};
       window.splitView = null;
       clearInterval(sender);
       panel?.remove();
+      extra?.cleanup?.();
       share(null);                                 // tell the others I left
    };
 
+   const stop = window.giantMiniStop = cleanup;
    model.animate(() => {
       for (const beam of Object.values(beams)) beam.update();
       const now = Date.now(), dt = Math.min(.05, (now - lastFrame) / 1000);
@@ -512,7 +554,21 @@ export const init = async model => {
          if (entry) putThing(grab.id, {...entry, at: clampToTable(cg.add(hand3, grab.offset))});
          else grab = null;
       }
-      if (grab && !grab.id && self[grab.hand]) {          // carrying the house
+      // The lamp and the cup: carried by my hand, or gliding to where the shared state says they are.
+      const sharedDesk = window.giantMiniDesk;
+      for (const name of Object.keys(PROPS)) {
+         if (grab?.prop === name && self[grab.hand]) {
+            const at = clampToTable(cg.add(cg.add(self[grab.hand].slice(12, 15), g), grab.offset));
+            setProp(name, at);
+            propAt = {...propAt, [name]: at};
+         } else {
+            const to = sharedDesk?.[name];
+            if (Array.isArray(to) && to.length === 3 && to.every(Number.isFinite)) propTarget = {...propTarget, [name]: to};
+            propAt = {...propAt, [name]: propAt[name].map((v, i) => v + (propTarget[name][i] - v) * Math.min(1, 15 * dt))};
+         }
+      }
+      placeProps(propAt);
+      if (grab && !grab.id && !grab.prop && self[grab.hand]) {          // carrying the house
          const raw = cg.add(cg.add(self[grab.hand].slice(12, 15), g), grab.offset);
          const at = clampHouse(raw);
          at[1] = Math.max(TABLE.height, raw[1]);
@@ -557,7 +613,7 @@ export const init = async model => {
       if (mode === 'inside' && !carried) {
          const feet = [headOnTable[0], TABLE.height - origin[1] * SCALE, headOnTable[2]];
          // On the lamp the ground is its base, a stairway on an arm, the landing or the lookout (desk.js lampGround).
-         const ground = lampGround(feet) ?? groundUnder(feet, houseAt);
+         const ground = lampGround(feet, {...LAMP, at: propAt.lamp}) ?? groundUnder(feet, houseAt);
          const target = -(ground - TABLE.height) / SCALE;
          origin = [origin[0], origin[1] + (target - origin[1]) * Math.min(1, 5 * dt), origin[2]];
       }
@@ -567,7 +623,7 @@ export const init = async model => {
       const doorOpen = doorForced || minis.some(at => nearDoor(at, houseAt));
       doorAngle += ((doorOpen ? 1.5 : 0) - doorAngle) * Math.min(1, 6 * dt);
       drawHouse(house, {at: houseAt, doorAngle, lampOn});
-      thingViews.draw(things(), dt, lifted ? {id: lifted.id, section: lifted.section} : grab?.id ? {id: grab.id} : null);
+      thingViews.draw(things(), dt, lifted ? {id: lifted.id, section: lifted.section} : grab?.id ? {id: grab.id} : null, extra?.hidden?.());
 
       // Send myself every other frame; read everyone else. A laptop giant is sent standing at
       // the table edge instead of at its far-away camera (see deskGiantPose).
@@ -578,7 +634,7 @@ export const init = async model => {
       outgoing = {mode, origin, faceMe, self: sent, standIn, hold: hold?.kind || null};
       others = readOthers({clients: window.clients, myId: window.clientID, published: id => window[poseKey(id)],
                            xr: fromClientState, fresh, now});
-      const shown = others.filter(p => visibleTo(mode, p));
+      const shown = others.filter(p => visibleTo(mode, p) && (extra?.shows?.(p) ?? true));
       const present = new Set(shown.map(p => String(p.id)));
       for (const p of shown) {
          const {node, body: theirs, halo} = otherBody(String(p.id));
@@ -600,6 +656,7 @@ export const init = async model => {
       body.face.identity().scale(0);
       // Nor the arms: seen from inside they are thick tubes right across the view. The hands stay.
       for (const arm of Object.values(body.arms)) for (const part of [arm.upper, arm.lower, arm.elbow]) part.identity().scale(0);
+      if (extra?.ownBody?.() === false) drawBody(body, null);            // hw9: in passthrough I see my real body
 
       ring.identity().scale(0);
       if (mode === 'table') world.identity().move(-g[0], -g[1], -g[2]);    // the giant walked: the room slides back
@@ -616,17 +673,19 @@ export const init = async model => {
                                                   .scale(.11, .04, .012).color(hot ? [1, .96, .58] : color);
       const caption = (show, str, x, y) => show(str, tray(hudShown, x, y, .02), hudShown.yaw, TRAY_TILT);
       button(modeButton, MODE_X, [.45, .72, .77], aimedAt(modeAt()));
-      caption(showMode, mode === 'table' ? 'BE THE MINI' : 'BE THE GIANT', MODE_X, -.075);
+      caption(showMode, !trayOn() ? '' : mode === 'table' ? 'BE THE MINI' : 'BE THE GIANT', MODE_X, -.075);
       button(buildButton, BUILD_X, keyboard.open ? [.35, .25, .5] : [.5, .4, .7], aimedAt(buildAt()));
-      caption(showBuild, keyboard.open ? 'HIDE KEYBOARD' : 'BUILD WITH AI', BUILD_X, -.075);
+      caption(showBuild, !trayOn() ? '' : keyboard.open ? 'HIDE KEYBOARD' : 'BUILD WITH AI', BUILD_X, -.075);
+      if (!trayOn()) { modeButton.identity().scale(0); buildButton.identity().scale(0); }
       showHold(mode !== 'inside' ? '' : hold ? HOLD_TEXT[hold.kind] + '   GRIP: LET GO' : 'PRESS GRIP TO HOLD ON',
                tray(hudShown, 0, .085, .02), hudShown.yaw, TRAY_TILT);
       const miniHold = others.find(p => p.mode === 'inside' && p.hold)?.hold;
       showTitle('YOU: ' + roleName(mode) + '   ' + (others.length
          ? 'WITH ' + others.map(p => roleName(p.mode)).join(' + ') : 'WAITING FOR A PARTNER'), [0, 1.55, -.9]);
       showHelp((mode === 'table'
-         ? (bot ? 'ROBOT GIANT: ' + bot.doing + '   ' : '') + (miniHold ? 'THE MINI: ' + HOLD_TEXT[miniHold] : 'THE MINI IS NOT HOLDING ON') + (lifted ? '   LIFTING A PART' : grab ? '   CARRYING' : '   TRIGGER MOVES A BUILDING  GRIP TAKES IT APART') + (self.tracked ? '' : '   ARROWS MOVE: ' + (things()[selected]?.spec?.name || 'HOUSE') + '  (TAB: NEXT  K: APART  U: LIFT TOP)')
+         ? (bot ? 'ROBOT GIANT: ' + bot.doing + '   ' : '') + (miniHold ? 'THE MINI: ' + HOLD_TEXT[miniHold] : 'THE MINI IS NOT HOLDING ON') + (lifted ? '   LIFTING A PART' : grab ? '   CARRYING' : '   TRIGGER MOVES A BUILDING  GRIP TAKES IT APART') + (self.tracked ? '' : '   ARROWS MOVE: ' + (things()[selected]?.spec?.name || (PROPS[selected] ? selected.toUpperCase() : 'HOUSE')) + '  (TAB: NEXT  K: APART  U: LIFT TOP)')
          : grab ? 'CARRYING   RELEASE THE TRIGGER TO PUT IT DOWN' : (doorOpen ? 'THE DOOR IS OPEN   STEP IN' : 'WALK TO THE DOOR   EITHER STICK MOVES') + (lampOn ? '   LAMP ON' : '   AIM AT THE SWITCH'))
          + '   V MODE  F FACE  R RESET' + (self.tracked ? '' : '   ARROWS  O DOOR  L LAMP  Q/A E/D HANDS  T/G/B/N WALK  SPACE HOLD ON/OFF  X CLEAR  P ROBOT' + (robot ? ' (ON)' : '')), [0, 1.44, -.9]);
+      extra?.frame?.(dt);
    });
 };

@@ -68,7 +68,16 @@ export const CUP  = {at: [T.at[0] + .60, T.height, T.at[2] - .02], radius: 3 * I
 const roomOf = (p, name) => ({name, centre: [p.at[0], p.at[2]], radius: p.radius,
                               size: [p.radius * 1.4 / INCH, p.wall / INCH, p.radius * 1.4 / INCH].map(v => Math.round(v * 10) / 10)});
 export const DESK_ROOMS = [roomOf(CUP, 'CUP')];
-export const deskRoomAt = point => DESK_ROOMS.find(r => Math.hypot(point[0] - r.centre[0], point[2] - r.centre[1]) < r.radius) || null;
+// cupAt: where the cup stands now (the giant can move it).
+export const deskRoomAt = (point, cupAt = CUP.at) => [roomOf({...CUP, at: cupAt}, 'CUP')]
+   .find(r => Math.hypot(point[0] - r.centre[0], point[2] - r.centre[1]) < r.radius) || null;
+
+// The lamp and the cup can be picked up and moved like the house. The box round each, standing
+// at `at`, for a beam to hit or a gaze to find: centre and half size.
+export const PROPS = {lamp: LAMP.at, cup: CUP.at};                  // where they stand at first
+export const propBounds = (name, at) => name === 'lamp'
+   ? {centre: [at[0], at[1] + 7.5 * INCH, at[2]], half: [6 * INCH, 7.5 * INCH, 6 * INCH]}
+   : {centre: [at[0], at[1] + CUP.wall / 2, at[2]], half: [CUP.radius * 1.3, CUP.wall / 2, CUP.radius * 1.3]};
 
 // A round wall from y0 to y1 made of `count` flat panels. gaps = [[angle, halfWidth], ...] in
 // radians leaves openings; angle 0 faces +z (the front of the desk), a quarter turn faces +x.
@@ -89,11 +98,15 @@ export function makeDesk(world) {
    const solid = (parent, form, color) => parent.add(form).color(color).dull();
 
    // ---- The room and the desk: plain, so that the three things on it stand out ----
-   solid(world, 'cube', [.30,.23,.19]).move(0, -.004, -.4).scale(3, .004, 3);                 // floor
-   solid(world, 'cube', [.86,.80,.70]).move(0, 1.4, T.at[2] - 1.0).scale(3, 1.4, .02);        // wall behind the desk
-   solid(world, 'cube', WOOD).move(T.at[0], top - .5 * INCH, T.at[2]).scale(T.width / 2, .5 * INCH, T.depth / 2);
+   // The floor and the wall are in a group of their own, so that a scene can hide them and let
+   // the real room show through the headset (makeDesk returns it).
+   const room = world.add();
+   solid(room, 'cube', [.30,.23,.19]).move(0, -.004, -.4).scale(3, .004, 3);                  // floor
+   solid(room, 'cube', [.86,.80,.70]).move(0, 1.4, T.at[2] - 1.0).scale(3, 1.4, .02);         // wall behind the desk
+   const table = world.add();                         // the desk top and its legs: also a group, for a scene that stands on a real desk
+   solid(table, 'cube', WOOD).move(T.at[0], top - .5 * INCH, T.at[2]).scale(T.width / 2, .5 * INCH, T.depth / 2);
    for (const sx of [-1, 1]) for (const sz of [-1, 1])
-      solid(world, 'cube', DARK_WOOD).move(T.at[0] + sx * (T.width / 2 - INCH), (top - INCH) / 2, T.at[2] + sz * (T.depth / 2 - INCH))
+      solid(table, 'cube', DARK_WOOD).move(T.at[0] + sx * (T.width / 2 - INCH), (top - INCH) / 2, T.at[2] + sz * (T.depth / 2 - INCH))
                                      .scale(.7 * INCH, (top - INCH) / 2, .7 * INCH);          // four legs
 
    // ---- The lamp (see LAMP above). Built in its own frame: local z is `s`, local x is sideways. ----
@@ -140,4 +153,7 @@ export function makeDesk(world) {
    solid(cup, 'tubeY', [.55,.32,.14]).move(0, .0055, -.012).scale(r * .55, .0015, r * .55);   // the tea: a pond
    solid(cup, 'cube', [1,1,1]).move(.02, .016, -.015).turnY(.5).scale(.012);                  // a sugar cube: an island
    solid(cup, 'torusZ', CHINA).move(r + .022, CUP.wall * .5, 0).scale(.03, .036, .012);       // the handle, on the right
+   // place({lamp, cup}): stand them somewhere else (table coordinates).
+   const place = at => { lamp.identity().move(at.lamp).turnY(LAMP.yaw); cup.identity().move(at.cup); };
+   return {room, table, place, nodes: {lamp, cup}};
 }

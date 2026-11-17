@@ -24,7 +24,8 @@ export function createThingViews(parent) {
    return {
       // things: {id: {spec, at, off, made}} or null for a removed one. dt smooths moves that arrive in
       // network steps; what I hold myself (held = {id, section}) follows at once.
-      draw(things, dt, held = null) {
+      // hidden: a Set of ids not to draw this frame (hw9 draws those itself, as a stack of versions).
+      draw(things, dt, held = null, hidden = null) {
          for (const [id, entry] of Object.entries(things || {})) {
             let view = views.get(id);
             if (view && (!entry || view.made !== entry.made)) { parent.remove(view.root); views.delete(id); view = null; }
@@ -33,6 +34,7 @@ export function createThingViews(parent) {
             const mine = held?.id === id, k = Math.min(1, 15 * dt);
             view.shownAt = view.shownAt.map((v, i) => v + (entry.at[i] - v) * (mine && held.section == null ? 1 : k));
             view.root.identity().move(view.shownAt).scale(INCH);          // 1 ft in the thing = 1 in on the table
+            if (hidden?.has(id)) { view.root.identity().scale(0); continue; }
             view.sections.forEach((node, n) => {
                const want = entry.off?.[n] || [0, 0, 0];
                view.shownOff[n] = view.shownOff[n].map((v, i) => v + (want[i] - v) * (mine && held.section === n ? 1 : k));
