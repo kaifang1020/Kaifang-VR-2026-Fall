@@ -20,6 +20,9 @@
  *   arrows) makes it bigger or smaller by hand. Beside it floats a sign: keeping my eyes on
  *   it for a few seconds takes me INTO the thing as a mini; another sign brings me back.
  *
+ *   Dragging: click and hold on the trackpad, then move: the thing in focus slides along the
+ *   desk, as the controller's trigger does (right is right, down the pad is toward me).
+ *
  *   Step 3, the past: every version of a thing stays, stacked behind it as ghosts when I look
  *   at it. Two fingers on the trackpad (or the up and down arrows) slide the stack: an older
  *   version comes forward. Enter brings it back for good, Escape lets the stack fall back.
@@ -37,10 +40,10 @@
 import * as cg from '../../render/core/cg.js';
 import { askAIJson } from '../../util/aiquery.js';
 import { start, deinit as leave } from '../hw8/giantMini.js';
-import { INCH, TABLE, miniatureMatrix, houseBounds } from '../hw6/miniatureModel.js';
+import { INCH, TABLE, miniatureMatrix, houseBounds, clampHouse } from '../hw6/miniatureModel.js';
 import { thingPrompt, validateThing, thingBounds, clampToTable, giantSlot } from '../hw8/things.js';
 import { propBounds } from '../hw8/desk.js';
-import { gazeRay, gazeMiss, pickGaze, deskPoint, deskPointNear, deskOnto, lookingDown, zoomFactor, notesOf, addNote, dropNote, lineKey, emptyLine, textPlace } from './gazeType.js';
+import { gazeRay, gazeMiss, pickGaze, deskPoint, deskPointNear, deskOnto, lookingDown, zoomFactor, dragMove, notesOf, addNote, dropNote, lineKey, emptyLine, textPlace } from './gazeType.js';
 import { buttonState } from '../../render/core/controllerInput.js';
 import { editPrompt, changed, versions, restored, clampStep, ORIGINALS } from './edits.js';
 import { createStackView } from './stackView.js';
@@ -169,6 +172,32 @@ export const init = model => start(model, desk => {
    };
    addEventListener('dblclick', onDouble);
 
+   // ---- Dragging with the trackpad. The engine calls these three only in keyboard mode, only for
+   // the canvas (kbdEvents.js shows the same three). drag = {target, from, x, y}: what is held,
+   // where it stood when the press began, and where the pointer was. ----
+   let drag = null;
+   const whereIs = target => {
+      const s = desk.state();
+      if (target === 'house') return s.houseAt;
+      if (s.props[target]) return s.props[target];
+      return s.things[target]?.at;
+   };
+   const moveTo = (target, at) => {
+      const s = desk.state();
+      if (target === 'house') desk.setHouse(clampHouse(at));
+      else if (s.props[target]) desk.setProp(target, clampToTable(at));
+      else if (s.things[target]) desk.putThing(target, {...s.things[target], at: clampToTable(at)});
+   };
+   const onDown = event => {
+      const target = zoom || focus().target, from = target && target !== DESK && whereIs(target);
+      drag = from ? {target, from: [...from], x: event.clientX, y: event.clientY} : null;
+   };
+   const onMove = event => {
+      if (!drag) return;
+      moveTo(drag.target, dragMove(drag.from, event.clientX - drag.x, event.clientY - drag.y, {zoom: zoomBy}));
+   };
+   const onUp = () => { drag = null; };
+
    // ---- The real keyboard. The engine calls these two only in keyboard mode, only on the laptop. ----
    const onKey = event => {
       if (event.target?.tagName === 'INPUT') return;
@@ -236,9 +265,12 @@ export const init = model => start(model, desk => {
       desk.say('A CLEAN DESK');
    };
    addEventListener('keydown', clean);
-   const before = {keydown: window.keydown, keyup: window.keyup};
+   const before = {keydown: window.keydown, keyup: window.keyup, mousedown: window.mousedown, mousemove: window.mousemove, mouseup: window.mouseup};
    window.keydown = onKey;
    window.keyup = onKey;
+   window.mousedown = onDown;
+   window.mousemove = onMove;
+   window.mouseup = onUp;
 
    // Once a second: repeat what I own, for a client that joined late, and notice the mode switching.
    let modeWas = false;
@@ -443,7 +475,7 @@ export const init = model => start(model, desk => {
                     : looking && now.scrub.target === t.id && !now.text
                          ? 'VERSION ' + (looking.length - now.scrub.k) + ' OF ' + looking.length + ': ' + (looking[now.scrub.k]?.said || '').slice(0, 24) + '\nENTER: BRING IT BACK   ESC: CANCEL'
                     : close && now.confirmDelete ? 'DELETE THIS FOR GOOD?\nDELETE AGAIN: YES   ESC: NO'
-                    : typing ? '> ' + (now.text || '') + caret + (now.text ? '\n' + hint(t.id) : close ? '\nESC: BACK   DELETE: REMOVE   PINCH: SIZE' : '') : '';
+                    : typing ? '> ' + (now.text || '') + caret + (now.text ? '\n' + hint(t.id) : close ? '\nESC: BACK   DELETE: REMOVE   PINCH: SIZE   DRAG: MOVE' : '') : '';
          const str = [...notes, ...(live ? [live] : [])].join('\n');    // its notes, and under them what is happening now
          write(t.id, str, t, ray.origin, busyHere ? BUSY : typing ? LOCKED : [.95, .97, 1]);
          seen.add(t.id);
@@ -458,6 +490,9 @@ export const init = model => start(model, desk => {
       removeEventListener('keydown', clean);
       if (window.keydown === onKey) window.keydown = before.keydown;   // only if they are still mine
       if (window.keyup === onKey) window.keyup = before.keyup;
+      if (window.mousedown === onDown) window.mousedown = before.mousedown;
+      if (window.mousemove === onMove) window.mousemove = before.mousemove;
+      if (window.mouseup === onUp) window.mouseup = before.mouseup;
    };
    // Who is drawn as a person? Here a laptop is somebody's KEYBOARD, not a second player: only
    // players in a headset have a body. And a giant in a headset sees their real body through

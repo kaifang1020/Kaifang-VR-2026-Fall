@@ -481,7 +481,7 @@ export const start = async (model, extend) => {
    const banish = name => name === 'house' ? setHouse(FAR) : PROPS[name] && setProp(name, FAR);
    // Everything hand-built back where it stood at first, and the lamp off.
    const restore = () => { setHouse(HOUSE.at); for (const name of Object.keys(PROPS)) setProp(name, PROPS[name]); setLamp(false); giantAt = [0, 0, 0]; };
-   const extra = extend?.({toMini, toGiant, banish, restore, model, world, room, table, house, propNodes, othersRoot, say, putThing, placeGiant: at => { giantAt = [...at]; },
+   const extra = extend?.({toMini, toGiant, banish, restore, setHouse, setProp, model, world, room, table, house, propNodes, othersRoot, say, putThing, placeGiant: at => { giantAt = [...at]; },
       state: () => ({mode, origin, faceMe, giantAt, houseAt, props: propAt, self: lastSelf, things: things(), others})}) || null;
    addEventListener('keydown', onKey);
    inputEvents.onPress = onPress;

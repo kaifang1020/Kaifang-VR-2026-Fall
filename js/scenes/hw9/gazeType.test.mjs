@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gazeRay, gazeMiss, pickGaze, deskPoint, deskPointNear, deskOnto, zoomFactor, lookingDown, addNote, dropNote, notesOf, MAX_NOTES, lineKey, emptyLine, textPlace, MAX_LINE } from './gazeType.js';
+import { gazeRay, gazeMiss, pickGaze, deskPoint, deskPointNear, deskOnto, zoomFactor, dragMove, DRAG, lookingDown, addNote, dropNote, notesOf, MAX_NOTES, lineKey, emptyLine, textPlace, MAX_LINE } from './gazeType.js';
 
 // A head 1.5 m up at the desk's front edge, looking along -z and a little down.
 const lookAt = (eye, point) => { const d = point.map((v, i) => v - eye[i]), n = Math.hypot(...d); return {origin: eye, dir: d.map(v => v / n)}; };
@@ -132,4 +132,13 @@ test('looking closely: a small thing grows a lot, a big one a little, none beyon
    assert.equal(zoomFactor({half: [.01, .01, .01]}), 4);
    assert.ok(Math.abs(zoomFactor({half: [.1, .05, .05]}) - 2) < 1e-9);
    assert.equal(zoomFactor({half: [.3, .2, .2]}), 1.3);
+});
+
+test('dragging on the trackpad moves a thing along the desk: right is right, down the pad is toward me', () => {
+   const at = [0, .76, -.7];
+   const moved = dragMove(at, 100, -50);
+   assert.deepEqual(moved.map(v => +v.toFixed(4)), [100 * DRAG, .76, +(-.7 - 50 * DRAG).toFixed(4)]);
+   assert.equal(moved[1], .76, 'it stays on the desk top');
+   const close = dragMove(at, 100, 0, {zoom: 4});
+   assert.ok(Math.abs(close[0] - 25 * DRAG) < 1e-12, 'enlarged four times: a quarter of the way, the same on screen');
 });

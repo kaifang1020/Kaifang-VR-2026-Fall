@@ -136,3 +136,12 @@ export function deskOnto(touch, table) {
 // The thing grows until its longest side is about `fill` metres, but never more than `most` times.
 export const zoomFactor = (target, fill = .4, most = 4) =>
    Math.max(1.3, Math.min(most, fill / (2 * Math.max(...target.half))));
+
+// ---- Dragging a thing with the trackpad (click and hold, then move) ----
+// The trackpad is flat like the desk, so its two directions become the desk's two: right is
+// right (+x), and toward me on the trackpad (down the screen, +y in pixels) is toward me on the
+// desk (+z). `metres` is how far one pixel moves a thing; `zoom` the close-up enlargement, so
+// that the thing follows the finger by the same amount on screen however big it is drawn.
+export const DRAG = .0008;
+export const dragMove = (from, dx, dy, {metres = DRAG, zoom = 1} = {}) =>
+   [from[0] + dx * metres / zoom, from[1], from[2] + dy * metres / zoom];
